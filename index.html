@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>リーマン球面 ステレオグラフィック投影</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #060616; }
+  canvas { cursor: crosshair; display: block; }
+  input[type=range] { accent-color: #818cf8; }
+  .btn-active { background: #4338ca; }
+</style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-5xl mx-auto p-3">
+  <h1 class="text-xl font-bold text-center mb-1 text-indigo-300">🌐 リーマン球面 ステレオグラフィック投影</h1>
+  <p class="text-center text-gray-500 text-xs mb-1">複素平面 ↔ リーマン球面 の対応を可視化</p>
+  <p class="text-center text-indigo-500 text-xs mb-3">0 → 南極　∞ → 北極　|z|=1 → 赤道</p>
+
+  <!-- Controls Row -->
+  <div class="bg-gray-900 rounded-xl p-3 border border-gray-800 mb-3">
+    <div class="flex flex-wrap gap-3 items-center justify-between">
+      <div class="flex gap-2 flex-wrap">
+        <span class="text-xs text-gray-400 self-center">プリセット変換:</span>
+        <button onclick="setTransform('identity')" id="tr-identity" class="text-xs py-1 px-2 rounded bg-indigo-700">恒等 z</button>
+        <button onclick="setTransform('invert')" id="tr-invert" class="text-xs py-1 px-2 rounded bg-gray-700">逆数 1/z</button>
+        <button onclick="setTransform('square')" id="tr-square" class="text-xs py-1 px-2 rounded bg-gray-700">二乗 z²</button>
+        <button onclick="setTransform('mobius')" id="tr-mobius" class="text-xs py-1 px-2 rounded bg-gray-700">メビウス (z-1)/(z+1)</button>
+        <button onclick="setTransform('exp')" id="tr-exp" class="text-xs py-1 px-2 rounded bg-gray-700">指数 eᶻ</button>
+      </div>
+      <div class="flex gap-2 items-center">
+        <label class="flex items-center gap-1 text-xs text-gray-400 cursor-pointer">
+          <input type="checkbox" id="animateSphere" class="accent-indigo-500" onchange="toggleAnim(this.checked)"> 球面回転
+        </label>
+        <button onclick="clearPoints()" class="text-xs py-1 px-2 rounded bg-gray-700 hover:bg-gray-600">クリア</button>
+      </div>
+    </div>
+    <div class="flex flex-wrap gap-4 mt-2 items-center">
+      <div>
+        <label class="text-xs text-gray-400 flex gap-2"><span>球面回転角</span><span id="sphereRotVal" class="text-indigo-300">30°</span></label>
+        <input type="range" id="sliderSphereRot" min="0" max="360" step="1" value="30" class="w-32" oninput="document.getElementById('sphereRotVal').textContent=this.value+'°';drawAll()" aria-label="球面回転角">
+      </div>
+      <div>
+        <span class="text-xs text-gray-400">グリッド線:</span>
+        <label class="flex items-center gap-1 text-xs text-gray-400 cursor-pointer ml-2">
+          <input type="checkbox" id="showGrid" checked class="accent-indigo-500" onchange="drawAll()"> 表示
+        </label>
+      </div>
+      <div>
+        <span class="text-xs text-gray-400">変換後グリッド:</span>
+        <label class="flex items-center gap-1 text-xs text-gray-400 cursor-pointer ml-2">
+          <input type="checkbox" id="showTransformed" checked class="accent-indigo-500" onchange="drawAll()"> 表示
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Canvas Row -->
+  <div class="grid grid-cols-2 gap-3">
+    <!-- Complex Plane -->
+    <div class="bg-gray-900 rounded-xl p-2 border border-gray-800">
+      <div class="text-xs text-gray-400 text-center mb-1">複素平面（クリックで点を追加）</div>
+      <canvas id="planeCanvas" width="380" height="380" class="w-full rounded" style="display:block;margin:auto;max-width:380px;"></canvas>
+      <div id="planeInfo" class="text-xs text-gray-500 text-center mt-1 h-4"></div>
+    </div>
+    <!-- Riemann Sphere -->
+    <div class="bg-gray-900 rounded-xl p-2 border border-gray-800">
+      <div class="text-xs text-gray-400 text-center mb-1">リーマン球面（ステレオ投影）</div>
+      <canvas id="sphereCanvas" width="380" height="380" class="w-full rounded" style="display:block;margin:auto;max-width:380px;"></canvas>
+      <div id="sphereInfo" class="text-xs text-gray-500 text-center mt-1 h-4"></div>
+    </div>
+  </div>
+
+  <!-- Formula Panel -->
+  <div class="bg-gray-900 rounded-xl p-3 border border-indigo-900 mt-3">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+      <div>
+        <div class="text-indigo-300 font-semibold mb-1">平面→球面 (N→P)</div>
+        <div class="font-mono text-gray-400">X = 2Re(z)/(|z|²+1)</div>
+        <div class="font-mono text-gray-400">Y = 2Im(z)/(|z|²+1)</div>
+        <div class="font-mono text-gray-400">Z = (|z|²-1)/(|z|²+1)</div>
+      </div>
+      <div>
+        <div class="text-indigo-300 font-semibold mb-1">球面→平面 (S→P)</div>
+        <div class="font-mono text-gray-400">z = (X+iY)/(1-Z)</div>
+        <div class="font-mono text-gray-400">z = ∞ iff Z=1 (北極)</div>
+      </div>
+      <div>
+        <div class="text-indigo-300 font-semibold mb-1">特殊点</div>
+        <div class="text-gray-400">z=0 → 南極 (0,0,-1)</div>
+        <div class="text-gray-400">|z|=1 → 赤道</div>
+        <div class="text-gray-400">z=∞ → 北極 (0,0,1)</div>
+      </div>
+      <div>
+        <div class="text-indigo-300 font-semibold mb-1">現在の変換</div>
+        <div id="transformDisplay" class="text-gray-400 font-mono">f(z) = z</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const pCanvas = document.getElementById('planeCanvas');
+const sCanvas = document.getElementById('sphereCanvas');
+const pCtx = pCanvas.getContext('2d');
+const sCtx = sCanvas.getContext('2d');
+const W = 380, H = 380;
+
+let userPoints = [];
+let currentTransform = 'identity';
+let animHandle = null;
+let sphereRotY = 30;
+
+const transforms = {
+  identity: { fn: (re, im) => [re, im], label: 'f(z) = z' },
+  invert: { fn: (re, im) => { const d = re*re+im*im; return d < 1e-10 ? [1e6, 1e6] : [re/d, -im/d]; }, label: 'f(z) = 1/z' },
+  square: { fn: (re, im) => [re*re - im*im, 2*re*im], label: 'f(z) = z²' },
+  mobius: { fn: (re, im) => {
+    // (z-1)/(z+1)
+    const ar = re-1, ai = im, br = re+1, bi = im;
+    const d = br*br+bi*bi;
+    return d < 1e-10 ? [1e6, 1e6] : [(ar*br+ai*bi)/d, (ai*br-ar*bi)/d];
+  }, label: 'f(z) = (z−1)/(z+1)' },
+  exp: { fn: (re, im) => {
+    const er = Math.exp(re);
+    return [er * Math.cos(im), er * Math.sin(im)];
+  }, label: 'f(z) = eᶻ' },
+};
+
+function setTransform(t) {
+  currentTransform = t;
+  Object.keys(transforms).forEach(k => {
+    const el = document.getElementById('tr-' + k);
+    if (el) el.className = 'text-xs py-1 px-2 rounded ' + (k===t ? 'bg-indigo-700' : 'bg-gray-700');
+  });
+  document.getElementById('transformDisplay').textContent = transforms[t].label;
+  drawAll();
+}
+
+// Stereographic projection: complex plane → sphere
+function planeToSphere(re, im) {
+  const r2 = re*re + im*im;
+  const d = r2 + 1;
+  return { X: 2*re/d, Y: 2*im/d, Z: (r2-1)/d };
+}
+
+// Project 3D sphere point to 2D canvas (orthographic + rotation)
+function sphereProject(X, Y, Z, rotY) {
+  const cosR = Math.cos(rotY), sinR = Math.sin(rotY);
+  // Rotate around Z axis for visual effect (actually Y axis)
+  const X2 = X * cosR - Y * sinR;
+  const Y2 = X * sinR + Y * cosR;
+  const Z2 = Z;
+  // Slight tilt
+  const tilt = -0.3;
+  const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+  const Y3 = Y2 * cosT - Z2 * sinT;
+  const Z3 = Y2 * sinT + Z2 * cosT;
+  const scale = W * 0.35;
+  return { sx: W/2 + X2 * scale, sy: H/2 - Y3 * scale, depth: Z3 };
+}
+
+function drawPlane() {
+  pCtx.fillStyle = '#060616';
+  pCtx.fillRect(0, 0, W, H);
+
+  const scale = W * 0.12;
+  const cx = W / 2, cy = H / 2;
+  const viewR = W / (2 * scale);
+
+  if (document.getElementById('showGrid').checked) {
+    // Grid lines
+    pCtx.lineWidth = 0.5;
+    for (let g = -4; g <= 4; g++) {
+      pCtx.strokeStyle = g === 0 ? 'rgba(99,102,241,0.6)' : 'rgba(99,102,241,0.2)';
+      pCtx.beginPath();
+      pCtx.moveTo(cx + g * scale, 0); pCtx.lineTo(cx + g * scale, H);
+      pCtx.stroke();
+      pCtx.beginPath();
+      pCtx.moveTo(0, cy + g * scale); pCtx.lineTo(W, cy + g * scale);
+      pCtx.stroke();
+    }
+    // Unit circle
+    pCtx.beginPath(); pCtx.arc(cx, cy, scale, 0, Math.PI*2);
+    pCtx.strokeStyle = 'rgba(251,191,36,0.4)'; pCtx.lineWidth = 1.5; pCtx.stroke();
+  }
+
+  // Transform grid lines
+  if (document.getElementById('showTransformed').checked) {
+    const tfn = transforms[currentTransform].fn;
+    // Horizontal lines
+    for (let g = -3; g <= 3; g++) {
+      pCtx.beginPath(); pCtx.lineWidth = 1;
+      pCtx.strokeStyle = g === 0 ? 'rgba(239,68,68,0.5)' : 'rgba(239,68,68,0.25)';
+      let first = true;
+      for (let x = -viewR; x <= viewR; x += 0.05) {
+        const [tr, ti] = tfn(x, g);
+        if (!isFinite(tr) || !isFinite(ti) || Math.abs(tr) > 20 || Math.abs(ti) > 20) { first = true; continue; }
+        const sx = cx + tr * scale, sy = cy - ti * scale;
+        if (first) { pCtx.moveTo(sx, sy); first = false; }
+        else pCtx.lineTo(sx, sy);
+      }
+      pCtx.stroke();
+      // Vertical lines
+      pCtx.beginPath();
+      pCtx.strokeStyle = g === 0 ? 'rgba(34,197,94,0.5)' : 'rgba(34,197,94,0.25)';
+      first = true;
+      for (let y = -viewR; y <= viewR; y += 0.05) {
+        const [tr, ti] = tfn(g, y);
+        if (!isFinite(tr) || !isFinite(ti) || Math.abs(tr) > 20 || Math.abs(ti) > 20) { first = true; continue; }
+        const sx = cx + tr * scale, sy = cy - ti * scale;
+        if (first) { pCtx.moveTo(sx, sy); first = false; }
+        else pCtx.lineTo(sx, sy);
+      }
+      pCtx.stroke();
+    }
+  }
+
+  // Axis labels
+  pCtx.fillStyle = 'rgba(165,180,252,0.7)';
+  pCtx.font = '10px sans-serif';
+  pCtx.fillText('Re', W - 20, cy - 5);
+  pCtx.fillText('Im', cx + 5, 15);
+  [-3,-2,-1,1,2,3].forEach(n => {
+    pCtx.fillText(n, cx + n * scale - 4, cy + 12);
+    pCtx.fillText(n + 'i', cx + 3, cy - n * scale + 4);
+  });
+
+  // User points
+  userPoints.forEach((pt, i) => {
+    pCtx.beginPath();
+    pCtx.arc(cx + pt.re * scale, cy - pt.im * scale, 6, 0, Math.PI*2);
+    pCtx.fillStyle = `hsl(${i * 60}, 80%, 60%)`;
+    pCtx.fill();
+    pCtx.strokeStyle = '#fff'; pCtx.lineWidth = 1.5; pCtx.stroke();
+
+    // Label
+    pCtx.fillStyle = '#fff'; pCtx.font = '10px sans-serif';
+    pCtx.fillText(`z${i+1}`, cx + pt.re * scale + 7, cy - pt.im * scale - 5);
+
+    // Transform image
+    const tfn = transforms[currentTransform].fn;
+    const [fre, fim] = tfn(pt.re, pt.im);
+    if (isFinite(fre) && isFinite(fim) && Math.abs(fre) < 15 && Math.abs(fim) < 15) {
+      pCtx.beginPath();
+      pCtx.arc(cx + fre * scale, cy - fim * scale, 5, 0, Math.PI*2);
+      pCtx.fillStyle = `hsl(${i * 60}, 80%, 40%)`;
+      pCtx.fill();
+      pCtx.setLineDash([3,3]);
+      pCtx.beginPath();
+      pCtx.moveTo(cx + pt.re * scale, cy - pt.im * scale);
+      pCtx.lineTo(cx + fre * scale, cy - fim * scale);
+      pCtx.strokeStyle = `hsl(${i * 60}, 60%, 50%)`;
+      pCtx.lineWidth = 1; pCtx.stroke();
+      pCtx.setLineDash([]);
+    }
+  });
+
+  // Special points
+  pCtx.beginPath(); pCtx.arc(cx, cy, 5, 0, Math.PI*2);
+  pCtx.fillStyle = '#fbbf24'; pCtx.fill();
+  pCtx.fillStyle = '#fbbf24'; pCtx.font = '9px sans-serif';
+  pCtx.fillText('0 (南極)', cx + 7, cy - 5);
+}
+
+function drawSphere() {
+  sCtx.fillStyle = '#060616';
+  sCtx.fillRect(0, 0, W, H);
+
+  const rotY = (parseInt(document.getElementById('sliderSphereRot').value)) * Math.PI / 180;
+  const R = W * 0.35;
+  const cx = W/2, cy = H/2;
+
+  // Draw sphere outline
+  sCtx.beginPath(); sCtx.arc(cx, cy, R, 0, Math.PI*2);
+  sCtx.strokeStyle = 'rgba(99,102,241,0.3)'; sCtx.lineWidth = 1; sCtx.stroke();
+  // Sphere interior fill
+  const grad = sCtx.createRadialGradient(cx - R*0.2, cy - R*0.2, 0, cx, cy, R);
+  grad.addColorStop(0, 'rgba(30,27,75,0.5)'); grad.addColorStop(1, 'rgba(10,10,30,0.3)');
+  sCtx.fillStyle = grad; sCtx.fill();
+
+  // Draw latitude/longitude lines on sphere
+  if (document.getElementById('showGrid').checked) {
+    // Latitudes
+    sCtx.lineWidth = 0.6;
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const latR = lat * Math.PI / 180;
+      const cosLat = Math.cos(latR), Z = Math.sin(latR);
+      sCtx.beginPath(); let first = true;
+      for (let lon = 0; lon <= 360; lon += 3) {
+        const lonR = lon * Math.PI / 180;
+        const X = cosLat * Math.cos(lonR), Y = cosLat * Math.sin(lonR);
+        const { sx, sy } = sphereProject(X, Y, Z, rotY);
+        if (first) { sCtx.moveTo(sx, sy); first = false; } else sCtx.lineTo(sx, sy);
+      }
+      sCtx.strokeStyle = lat === 0 ? 'rgba(251,191,36,0.4)' : 'rgba(99,102,241,0.2)'; sCtx.stroke();
+    }
+
+    // Meridians
+    for (let lon = 0; lon < 360; lon += 30) {
+      const lonR = lon * Math.PI / 180;
+      sCtx.beginPath(); let first = true;
+      for (let lat = -90; lat <= 90; lat += 3) {
+        const latR = lat * Math.PI / 180;
+        const cosLat = Math.cos(latR), Z = Math.sin(latR);
+        const X = cosLat * Math.cos(lonR), Y = cosLat * Math.sin(lonR);
+        const { sx, sy } = sphereProject(X, Y, Z, rotY);
+        if (first) { sCtx.moveTo(sx, sy); first = false; } else sCtx.lineTo(sx, sy);
+      }
+      sCtx.strokeStyle = 'rgba(99,102,241,0.15)'; sCtx.stroke();
+    }
+  }
+
+  // Transform mapped grid on sphere
+  if (document.getElementById('showTransformed').checked) {
+    const tfn = transforms[currentTransform].fn;
+    const steps = 100;
+    const viewR = 3;
+
+    // Map horizontal lines to sphere
+    for (let g = -3; g <= 3; g++) {
+      const pts = [];
+      for (let x = -viewR; x <= viewR; x += viewR * 2 / steps) {
+        const [tr, ti] = tfn(x, g * 0.5);
+        if (!isFinite(tr) || !isFinite(ti)) continue;
+        const sp = planeToSphere(tr, ti);
+        const { sx, sy } = sphereProject(sp.X, sp.Y, sp.Z, rotY);
+        pts.push({ sx, sy });
+      }
+      if (pts.length < 2) continue;
+      sCtx.beginPath(); sCtx.moveTo(pts[0].sx, pts[0].sy);
+      pts.slice(1).forEach(p => sCtx.lineTo(p.sx, p.sy));
+      sCtx.strokeStyle = 'rgba(239,68,68,0.3)'; sCtx.lineWidth = 1.2; sCtx.stroke();
+    }
+    for (let g = -3; g <= 3; g++) {
+      const pts = [];
+      for (let y = -viewR; y <= viewR; y += viewR * 2 / steps) {
+        const [tr, ti] = tfn(g * 0.5, y);
+        if (!isFinite(tr) || !isFinite(ti)) continue;
+        const sp = planeToSphere(tr, ti);
+        const { sx, sy } = sphereProject(sp.X, sp.Y, sp.Z, rotY);
+        pts.push({ sx, sy });
+      }
+      if (pts.length < 2) continue;
+      sCtx.beginPath(); sCtx.moveTo(pts[0].sx, pts[0].sy);
+      pts.slice(1).forEach(p => sCtx.lineTo(p.sx, p.sy));
+      sCtx.strokeStyle = 'rgba(34,197,94,0.3)'; sCtx.lineWidth = 1.2; sCtx.stroke();
+    }
+  }
+
+  // North & South poles
+  const north = sphereProject(0, 0, 1, rotY);
+  const south = sphereProject(0, 0, -1, rotY);
+  sCtx.beginPath(); sCtx.arc(north.sx, north.sy, 6, 0, Math.PI*2);
+  sCtx.fillStyle = '#ef4444'; sCtx.fill();
+  sCtx.fillStyle = '#fca5a5'; sCtx.font = '10px sans-serif';
+  sCtx.fillText('N (∞)', north.sx + 7, north.sy - 3);
+
+  sCtx.beginPath(); sCtx.arc(south.sx, south.sy, 6, 0, Math.PI*2);
+  sCtx.fillStyle = '#fbbf24'; sCtx.fill();
+  sCtx.fillStyle = '#fde68a'; sCtx.font = '10px sans-serif';
+  sCtx.fillText('S (0)', south.sx + 7, south.sy - 3);
+
+  // User points on sphere
+  userPoints.forEach((pt, i) => {
+    const sp = planeToSphere(pt.re, pt.im);
+    const { sx, sy } = sphereProject(sp.X, sp.Y, sp.Z, rotY);
+    sCtx.beginPath(); sCtx.arc(sx, sy, 7, 0, Math.PI*2);
+    sCtx.fillStyle = `hsl(${i * 60}, 80%, 60%)`;
+    sCtx.fill(); sCtx.strokeStyle = '#fff'; sCtx.lineWidth = 1.5; sCtx.stroke();
+    sCtx.fillStyle = '#fff'; sCtx.font = '10px sans-serif';
+    sCtx.fillText(`z${i+1}`, sx + 8, sy - 4);
+
+    // Show sphere coords
+    const info = `X=${sp.X.toFixed(2)}, Y=${sp.Y.toFixed(2)}, Z=${sp.Z.toFixed(2)}`;
+    if (i === userPoints.length - 1) {
+      document.getElementById('sphereInfo').textContent = info;
+    }
+  });
+}
+
+function drawAll() {
+  drawPlane();
+  drawSphere();
+}
+
+// Click on plane to add point
+pCanvas.addEventListener('click', (e) => {
+  const rect = pCanvas.getBoundingClientRect();
+  const px = (e.clientX - rect.left) * W / rect.width;
+  const py = (e.clientY - rect.top) * H / rect.height;
+  const scale = W * 0.12;
+  const re = (px - W/2) / scale;
+  const im = -(py - H/2) / scale;
+  if (Math.abs(re) > 5 || Math.abs(im) > 5) return;
+  userPoints.push({ re, im });
+  if (userPoints.length > 8) userPoints.shift();
+  document.getElementById('planeInfo').textContent = `z = ${re.toFixed(2)} + ${im.toFixed(2)}i`;
+  const sp = planeToSphere(re, im);
+  document.getElementById('sphereInfo').textContent = `球面: X=${sp.X.toFixed(2)}, Y=${sp.Y.toFixed(2)}, Z=${sp.Z.toFixed(2)}`;
+  drawAll();
+});
+
+function clearPoints() { userPoints = []; document.getElementById('planeInfo').textContent = ''; document.getElementById('sphereInfo').textContent = ''; drawAll(); }
+
+function toggleAnim(on) {
+  if (on) {
+    let angle = parseInt(document.getElementById('sliderSphereRot').value);
+    function step() {
+      angle = (angle + 1) % 361;
+      document.getElementById('sliderSphereRot').value = angle;
+      document.getElementById('sphereRotVal').textContent = angle + '°';
+      drawAll();
+      animHandle = requestAnimationFrame(step);
+    }
+    animHandle = requestAnimationFrame(step);
+  } else {
+    cancelAnimationFrame(animHandle);
+  }
+}
+
+drawAll();
+</script>
+</body>
+</html>
